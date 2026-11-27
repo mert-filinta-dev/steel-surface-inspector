@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import argparse
 import time
 from pathlib import Path
@@ -7,7 +9,7 @@ import joblib
 import numpy as np
 
 from src.dataset import IMAGE_EXTS, IMG_SIZE
-from src.features import extract_features, find_defect_boxes
+from src.features import analyze
 
 
 def inspect_single(img_path: Path, bundle: dict, save_dir: Path | None) -> None:
@@ -19,7 +21,8 @@ def inspect_single(img_path: Path, bundle: dict, save_dir: Path | None) -> None:
     resized = cv2.resize(gray, IMG_SIZE, interpolation=cv2.INTER_AREA)
 
     t0 = time.perf_counter()
-    feats = extract_features(resized).reshape(1, -1)
+    feats, boxes = analyze(resized)
+    feats = feats.reshape(1, -1)
     model = bundle["model"]
     class_names = bundle["class_names"]
 
@@ -27,7 +30,6 @@ def inspect_single(img_path: Path, bundle: dict, save_dir: Path | None) -> None:
     pred_idx = int(np.argmax(probs))
     pred_label = class_names[pred_idx]
     confidence = float(probs[pred_idx])
-    boxes, _ = find_defect_boxes(resized)
     elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
     print(
