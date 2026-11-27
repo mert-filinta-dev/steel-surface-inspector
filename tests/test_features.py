@@ -70,6 +70,8 @@ def test_synthetic_dataset_round_trip(tmp_path: Path):
     [
         ("NEU-CLS/Cr_12.bmp", "crazing"),
         ("NEU-CLS/RS_300.bmp", "rolled-in_scale"),
+        ("train/images/rolled-in_scale_12.jpg", "rolled-in_scale"),
+        ("train/images/crazing_7.jpg", "crazing"),
         ("neu/train/pitted_surface/img_01.jpg", "pitted_surface"),
         ("neu/other/readme.bmp", None),
     ],

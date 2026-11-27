@@ -111,31 +111,33 @@ def generate_synthetic_dataset(
             cv2.imwrite(str(cls_dir / f"{cls_name}_{i:04d}.png"), sample)
 
 
-def load_dataset(data_dir: Path) -> Tuple[np.ndarray, np.ndarray, List[str]]:
+def list_images(data_dir: Path) -> Tuple[List[Path], np.ndarray, List[str]]:
+    """List images under ``data_dir/<class_name>/`` in a fixed, sorted order."""
     class_dirs = sorted([p for p in data_dir.iterdir() if p.is_dir()])
     if not class_dirs:
         raise FileNotFoundError(f"No class subdirectories found under {data_dir}")
 
-    class_names = [d.name for d in class_dirs]
-    features_list = []
-    labels_list = []
-
+    paths: List[Path] = []
+    labels: List[int] = []
     for label_idx, cls_dir in enumerate(class_dirs):
-        files = sorted(
-            [p for p in cls_dir.iterdir() if p.suffix.lower() in IMAGE_EXTS]
-        )
-        for img_path in files:
-            gray = cv2.imread(str(img_path), cv2.IMREAD_GRAYSCALE)
-            if gray is None:
-                continue
-            if gray.shape[:2] != IMG_SIZE:
-                gray = cv2.resize(gray, IMG_SIZE, interpolation=cv2.INTER_AREA)
-            features_list.append(extract_features(gray))
-            labels_list.append(label_idx)
+        files = sorted(p for p in cls_dir.iterdir() if p.suffix.lower() in IMAGE_EXTS)
+        paths.extend(files)
+        labels.extend([label_idx] * len(files))
+    return paths, np.array(labels, dtype=np.int64), [d.name for d in class_dirs]
 
-    if not features_list:
+
+def read_gray(path: Path) -> np.ndarray:
+    gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    if gray is None:
+        raise IOError(f"Could not read image {path}")
+    if gray.shape[:2] != IMG_SIZE:
+        gray = cv2.resize(gray, IMG_SIZE, interpolation=cv2.INTER_AREA)
+    return gray
+
+
+def load_dataset(data_dir: Path) -> Tuple[np.ndarray, np.ndarray, List[str]]:
+    paths, y, class_names = list_images(data_dir)
+    if not paths:
         raise RuntimeError(f"No readable images found in {data_dir}")
-
-    X = np.vstack(features_list)
-    y = np.array(labels_list, dtype=np.int64)
+    X = np.vstack([extract_features(read_gray(p)) for p in paths])
     return X, y, class_names

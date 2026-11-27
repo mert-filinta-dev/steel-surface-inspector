@@ -5,9 +5,27 @@ import numpy as np
 
 Box = Tuple[int, int, int, int]
 
-MIN_DEFECT_AREA = 24
+# Region detector parameters, tuned on the odd-numbered NEU-CLS images only
+# (see README, "Localization").
+BG_SIGMA = 12.0
+Z_THRESH = 1.25
+CLOSE_K = 5
+MIN_AREA_FRAC = 0.02
 LBP_BINS = 59  # 58 uniform patterns + 1 bucket for all non-uniform patterns
-NUM_FEATURES = 3 + 5 + 4 + 8 + LBP_BINS + 5
+# Order matches the concatenation at the end of analyze().
+_GROUP_SIZES = [
+    ("intensity", 3 + 5),
+    ("gradient", 4),
+    ("orientation", 8),
+    ("lbp_texture", LBP_BINS),
+    ("geometry", 5),
+]
+FEATURE_GROUPS = {}
+_start = 0
+for _name, _size in _GROUP_SIZES:
+    FEATURE_GROUPS[_name] = slice(_start, _start + _size)
+    _start += _size
+NUM_FEATURES = _start
 
 # Neighbours in circular (clockwise) order, so bit transitions are meaningful.
 _LBP_OFFSETS = [
@@ -50,26 +68,37 @@ def _lbp_histogram(gray: np.ndarray) -> np.ndarray:
     return hist / hist.sum()
 
 
-def find_defect_contours(gray: np.ndarray, min_area: int = MIN_DEFECT_AREA) -> list:
-    """Return contours of candidate defect regions found via background subtraction."""
-    # Background subtraction handles uneven factory lighting better than global Otsu
-    bg = cv2.GaussianBlur(gray, (31, 31), 0)
-    residual = cv2.absdiff(gray, bg)
+def defect_mask(gray: np.ndarray) -> np.ndarray:
+    """Binary mask of pixels that stand out from the plate's background.
 
-    thresh_val = max(18.0, float(residual.mean() + 2.6 * residual.std()))
-    _, mask = cv2.threshold(residual, thresh_val, 255, cv2.THRESH_BINARY)
+    The background is a wide Gaussian blur (sigma=BG_SIGMA), which follows uneven
+    lighting but not defects. The smoothed residual is turned into a robust z-score
+    (median / MAD) so the threshold adapts to each plate's own noise level.
+    """
+    img = gray.astype(np.float32)
+    bg = cv2.GaussianBlur(img, (0, 0), BG_SIGMA)
+    residual = cv2.GaussianBlur(np.abs(img - bg), (0, 0), 2)
 
-    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, k_open)
+    med = float(np.median(residual))
+    mad = float(np.median(np.abs(residual - med))) * 1.4826 + 1e-6
+    mask = (((residual - med) / mad) > Z_THRESH).astype(np.uint8) * 255
+
+    k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (CLOSE_K, CLOSE_K))
+    k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, k_close)
+    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, k_open)
 
+
+def find_defect_contours(gray: np.ndarray, min_area_frac: float = MIN_AREA_FRAC) -> list:
+    """Return contours of candidate defect regions."""
+    mask = defect_mask(gray)
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    min_area = min_area_frac * mask.size
     return [c for c in contours if cv2.contourArea(c) >= min_area]
 
 
-def find_defect_boxes(gray: np.ndarray, min_area: int = MIN_DEFECT_AREA) -> List[Box]:
-    return [cv2.boundingRect(c) for c in find_defect_contours(gray, min_area)]
+def find_defect_boxes(gray: np.ndarray, min_area_frac: float = MIN_AREA_FRAC) -> List[Box]:
+    return [cv2.boundingRect(c) for c in find_defect_contours(gray, min_area_frac)]
 
 
 def _geometry_stats(contours: list, total_px: float) -> np.ndarray:
